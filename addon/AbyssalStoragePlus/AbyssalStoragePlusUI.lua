@@ -2054,6 +2054,26 @@ local function RefreshTradeSkillNowImpl()
     TradeSkillFrame_Update()
 end
 
+-- NamdalWow: for a trade skill window that draws its own recipe list (DragonUI's professions window).
+-- TradeSkillRealRows: the rows this addon would show (its "have materials" filter counts the vault), as real trade
+-- skill indices. TradeSkillRealInfo: GetTradeSkillInfo for a real index, with what bags + vault can make.
+-- Both give nil when the vault doesn't apply (a linked profession, or the hooks are off): use the stock calls then.
+function AbyssalStoragePlus:TradeSkillRealRows()
+    if tradeDisabled or not origGetNumTradeSkills or IsTradeSkillLinked() then return nil end
+    EnsureTradeCache()
+    return tradeCache.filtered
+end
+
+function AbyssalStoragePlus:TradeSkillRealInfo(realIndex)
+    if tradeDisabled or not origGetTradeSkillInfo or IsTradeSkillLinked() then return nil end
+    local name, skillType, numAvailable, isExpanded, serviceType = origGetTradeSkillInfo(realIndex)
+    if name and skillType ~= "header" then
+        local _, total = GetRecipeCounts(realIndex)
+        numAvailable = math.max(tonumber(numAvailable) or 0, total or 0)
+    end
+    return name, skillType, numAvailable, isExpanded, serviceType
+end
+
 function AbyssalStoragePlus:RefreshTradeSkillNow()
     if tradeDisabled then return end
     local ok, err = pcall(RefreshTradeSkillNowImpl)
