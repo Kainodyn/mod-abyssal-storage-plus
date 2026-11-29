@@ -363,6 +363,67 @@ local function VaultIconString(frame)
     return ("|T%s:%d:%d|t"):format(VAULT_ICON_PATH, iconSize, iconSize)
 end
 
+-- NamdalWow: vaulted items are gathered into one chat line per burst ("You vaulted material: [A] x2, [B], [C].";
+-- the same item adds up)
+-- instead of one line each. A line waits until no new vault notice has come for VAULT_BATCH_QUIET seconds, or
+-- until it holds VAULT_BATCH_MAX items. Each chat frame gets its own line (a loot filter runs once per frame).
+local VAULT_BATCH_QUIET = 0.5
+local VAULT_BATCH_MAX = 8
+local vaultBatches = {} -- [frame] = { items = { "link xN", ... }, at = GetTime() }
+local vaultBatchTimer
+
+local function FlushVaultBatch(frame, batch)
+    vaultBatches[frame] = nil
+    if #batch.items == 0 then return end
+    local parts = {}
+    for i, link in ipairs(batch.items) do
+        local count = batch.counts[link]
+        parts[i] = link .. (count > 1 and ("|cffffffff x" .. count .. "|r") or "")
+    end
+    local info = ChatTypeInfo and ChatTypeInfo["LOOT"]
+    local text = VaultIconString(frame) .. " " .. VAULT_LABEL .. " " .. table.concat(parts, ", ") .. "."
+    if info then
+        frame:AddMessage(text, info.r, info.g, info.b, info.id)
+    else
+        frame:AddMessage(text)
+    end
+end
+
+local function QueueVaultItem(frame, link, count)
+    frame = frame or DEFAULT_CHAT_FRAME
+    local batch = vaultBatches[frame]
+    if not batch then
+        batch = { items = {}, counts = {} }   -- the same item twice adds up: [Copper Ore] x5
+        vaultBatches[frame] = batch
+    end
+    if not batch.counts[link] then
+        batch.items[#batch.items + 1] = link
+        batch.counts[link] = 0
+    end
+    batch.counts[link] = batch.counts[link] + (count or 1)
+    batch.at = GetTime()
+    if #batch.items >= VAULT_BATCH_MAX then
+        FlushVaultBatch(frame, batch)
+        return
+    end
+    if not vaultBatchTimer then
+        vaultBatchTimer = CreateFrame("Frame")
+        vaultBatchTimer:SetScript("OnUpdate", function(timer)
+            local now = GetTime()
+            local waiting = false
+            for f, b in pairs(vaultBatches) do
+                if now - b.at >= VAULT_BATCH_QUIET then
+                    FlushVaultBatch(f, b)
+                else
+                    waiting = true
+                end
+            end
+            if not waiting then timer:Hide() end
+        end)
+    end
+    vaultBatchTimer:Show()
+end
+
 -- Server announces auto-vaulted items before the client prints them
 local pendingVaults = {} -- [itemEntry] = { count = n, at = GetTime() }
 
@@ -395,11 +456,7 @@ function AbyssalStoragePlus:HandleVaultNotification(payload)
     local count = tonumber(payload:match(",(%d+)")) or 1
     self:PlayItemSound(entry, false)
 
-    local text = VaultIconString(DEFAULT_CHAT_FRAME) .. " " .. VAULT_LABEL .. " " .. link
-    if count > 1 then
-        text = text .. "|cffffffff x" .. count .. "|r"
-    end
-    DEFAULT_CHAT_FRAME:AddMessage(text .. ".")
+    QueueVaultItem(DEFAULT_CHAT_FRAME, link, count)
 end
 
 -- Turn a global format string into a pattern with lazy link capture
@@ -445,8 +502,18 @@ local function FindPendingEntry(msg)
     return nil
 end
 
+-- The same loot line reaches the filter once per chat frame: the first call decides, the others reuse it.
+local lastLootMsg, lastLootTime, lastLootLink, lastLootCount
+
 local function VaultLootFilter(frame, _, msg, ...)
     if type(msg) ~= "string" then return false end
+    local now = GetTime()
+    if msg == lastLootMsg and now == lastLootTime then
+        if not lastLootLink then return false end
+        QueueVaultItem(frame, lastLootLink, lastLootCount)
+        return true
+    end
+    lastLootMsg, lastLootTime, lastLootLink, lastLootCount = msg, now, nil, nil
     if not IsSelfLootMessage(msg) then return false end
 
     local entry = FindPendingEntry(msg)
@@ -468,11 +535,9 @@ local function VaultLootFilter(frame, _, msg, ...)
         or msg:match("%[.-%]")
     if not link then return false end
 
-    local text = VaultIconString(frame) .. " " .. VAULT_LABEL .. " " .. link
-    if count > 1 then
-        text = text .. "|cffffffff x" .. count .. "|r"
-    end
-    return false, text .. ".", ...
+    lastLootLink, lastLootCount = link, count
+    QueueVaultItem(frame, link, count)
+    return true
 end
 
 ChatFrame_AddMessageEventFilter("CHAT_MSG_LOOT", VaultLootFilter)
