@@ -146,8 +146,18 @@ local ABYSSAL_RECIPE_CATEGORIES = {
 }
 -- END GENERATED RECIPE CATEGORIES
 
+-- NamdalNode: raw cooking fish stored as Consumable (mirrors server list)
+local ABYSSAL_CONSUMABLE_REAGENTS = {
+    [6308] = true,  -- Raw Bristle Whisker Catfish
+    [6522] = true,  -- Deviate Fish
+    [13755] = true, -- Winter Squid
+    [13759] = true, -- Raw Nightfin Snapper
+    [13893] = true, -- Large Raw Mightfish
+}
+
 local function GetProfessionCategory(entry, itemType, itemSubType, itemName)
     if itemType == "Gem" then return "Jewelcrafting" end
+    if entry and ABYSSAL_CONSUMABLE_REAGENTS[entry] then return "Cooking" end
     if itemType ~= "Trade Goods" then return "Other" end
 
     local recipeCategory = entry and ABYSSAL_RECIPE_CATEGORIES[entry]
@@ -1189,7 +1199,8 @@ local function BagItemDepositInfo(bag, slot)
 
     -- An uncached item type is let through; the server is the real judge
     local itemType = select(6, GetItemInfo(link))
-    if itemType and itemType ~= "Trade Goods" and itemType ~= "Gem" then
+    -- NamdalNode: raw cooking fish are Consumable items
+    if itemType and itemType ~= "Trade Goods" and itemType ~= "Gem" and not ABYSSAL_CONSUMABLE_REAGENTS[entry] then
         return nil
     end
 

@@ -1,6 +1,7 @@
 #include "AbyssalStoragePlus.h"
 #include "AccountMgr.h"
 #include "DatabaseEnv.h"
+#include "DBCStores.h"
 #include "ItemTemplate.h"
 #include "Opcodes.h"
 #include "Player.h"
@@ -193,7 +194,33 @@ bool AbyssalStoragePlusMgr::ShouldAutoStore(Player* player, ItemTemplate const* 
     if (!itemTemplate)
         return false;
 
-    if (itemTemplate->Class != ITEM_CLASS_TRADE_GOODS && itemTemplate->Class != ITEM_CLASS_GEM)
+    // NamdalNode: only real profession materials. Trade goods, gems, quest
+    // and misc items qualify, but only when some recipe consumes them; this
+    // keeps cut gems, vendor-trash trade goods, combine-on-use items (motes,
+    // spores) and legendary quest parts in bags, and lets reagents stored as
+    // quest/misc items (Black Diamond, Power Crystals, Coarse Gorilla Hair) in.
+    if (itemTemplate->Class != ITEM_CLASS_TRADE_GOODS && itemTemplate->Class != ITEM_CLASS_GEM &&
+        itemTemplate->Class != ITEM_CLASS_QUEST && itemTemplate->Class != ITEM_CLASS_MISC &&
+        !(itemTemplate->Class == ITEM_CLASS_CONSUMABLE && IsAbyssalConsumableReagent(itemTemplate->ItemId)))
+        return false;
+
+    if (itemTemplate->Stackable <= 1)
+        return false;
+
+    if (itemTemplate->Bonding == BIND_QUEST_ITEM || itemTemplate->Bonding == BIND_QUEST_ITEM1)
+        return false;
+
+    // Class-spell reagents (Arcane Powder, Light Feather, seeds) and usable
+    // quest/misc items (Snowball) stay in bags
+    if (itemTemplate->Class == ITEM_CLASS_MISC && itemTemplate->SubClass == ITEM_SUBCLASS_JUNK_REAGENT)
+        return false;
+
+    if (itemTemplate->Class == ITEM_CLASS_QUEST || itemTemplate->Class == ITEM_CLASS_MISC)
+        for (uint8 i = 0; i < MAX_ITEM_PROTO_SPELLS; ++i)
+            if (itemTemplate->Spells[i].SpellId > 0 && itemTemplate->Spells[i].SpellTrigger == ITEM_SPELLTRIGGER_ON_USE)
+                return false;
+
+    if (!IsProfessionReagent(itemTemplate->ItemId))
         return false;
 
     // Never auto-store profession tools (runed rods, kits, hammers)
@@ -250,7 +277,7 @@ bool AbyssalStoragePlusMgr::IsAutoVaultEnabled(uint32 accountId, AbyssalAcquireS
         case AbyssalAcquireSource::Craft:
             return settings.autoVaultCraft;
         case AbyssalAcquireSource::Mail:
-            return settings.autoVaultMail;
+            return false; // NamdalNode: mail auto-vault disabled
         case AbyssalAcquireSource::QuestReward:
             return settings.autoVaultQuestReward;
         case AbyssalAcquireSource::Vendor:
@@ -269,26 +296,45 @@ bool AbyssalStoragePlusMgr::IsAutoWithdrawQuestAcceptEnabled(uint32 accountId) c
 
 bool AbyssalStoragePlusMgr::IsBotAccount(Player* player)
 {
-    if (!player || !player->GetSession())
-        return false;
+    // NamdalNode: every playerbot session (rndbot, wcbot, altbots), not just
+    // accounts named "rndbot*".
+    return player && player->GetSession() && player->GetSession()->IsBot();
+}
 
-    uint32 accountId = player->GetSession()->GetAccountId();
+bool AbyssalStoragePlusMgr::IsProfessionReagent(uint32 itemId)
+{
+    std::call_once(_reagentsOnce, [this]()
+    {
+        auto addReagents = [this](SpellInfo const* info)
+        {
+            for (uint8 i = 0; i < MAX_SPELL_REAGENTS; ++i)
+                if (info->Reagent[i] > 0 && info->ReagentCount[i] > 0)
+                    _professionReagents.insert(uint32(info->Reagent[i]));
+        };
 
-    auto cached = _botAccountCache.find(accountId);
-    if (cached != _botAccountCache.end())
-        return cached->second;
+        for (uint32 i = 0; i < sSkillLineAbilityStore.GetNumRows(); ++i)
+        {
+            SkillLineAbilityEntry const* ability = sSkillLineAbilityStore.LookupEntry(i);
+            if (!ability)
+                continue;
 
-    std::string username;
-    if (!sAccountMgr->GetName(accountId, username))
-        return false; // don't cache failures so the lookup is retried later
+            SkillLineEntry const* skill = sSkillLineStore.LookupEntry(ability->SkillLine);
+            if (!skill || (skill->categoryId != SKILL_CATEGORY_PROFESSION && skill->categoryId != SKILL_CATEGORY_SECONDARY))
+                continue;
 
-    static char const botPrefix[] = "rndbot";
-    bool isBot = username.size() >= 6;
-    for (size_t i = 0; isBot && i < 6; ++i)
-        isBot = std::tolower(static_cast<unsigned char>(username[i])) == botPrefix[i];
+            if (SpellInfo const* info = sSpellMgr->GetSpellInfo(ability->Spell))
+                addReagents(info);
+        }
 
-    _botAccountCache[accountId] = isBot;
-    return isBot;
+        for (uint32 id = 0; id < sSpellMgr->GetSpellInfoStoreSize(); ++id)
+            if (SpellInfo const* info = sSpellMgr->GetSpellInfo(id))
+                if (info->HasAttribute(SPELL_ATTR0_IS_TRADESKILL))
+                    addReagents(info);
+
+        LOG_INFO("module", "Abyssal Storage Plus: {} profession reagent item entries indexed", _professionReagents.size());
+    });
+
+    return _professionReagents.count(itemId) > 0;
 }
 
 // Send a raw LANG_ADDON packet. The WoW 3.3.5 client splits on '\t':

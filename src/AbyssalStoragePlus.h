@@ -4,6 +4,7 @@
 #include "DataMap.h"
 #include "Define.h"
 #include <cstddef>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
@@ -28,6 +29,24 @@ inline bool IsAbyssalToolItem(uint32 itemId)
     return itemId == ABYSSAL_ITEM_RUSTY_THIEVES_TOOLS
         || itemId == ABYSSAL_ITEM_JEWELERS_KIT
         || itemId == ABYSSAL_ITEM_SIMPLE_GRINDER;
+}
+
+// NamdalNode: raw fish that are cooking reagents but stored as
+// Consumable/Food (edible raw). Other consumable reagents (potions, water,
+// cooked food, vendor fruit) stay in bags.
+inline bool IsAbyssalConsumableReagent(uint32 itemId)
+{
+    switch (itemId)
+    {
+        case 6308:  // Raw Bristle Whisker Catfish
+        case 6522:  // Deviate Fish
+        case 13755: // Winter Squid
+        case 13759: // Raw Nightfin Snapper
+        case 13893: // Large Raw Mightfish
+            return true;
+        default:
+            return false;
+    }
 }
 
 // Where a newly stored item came from
@@ -111,6 +130,11 @@ public:
 
     bool IsBotAccount(Player* player);
 
+    // NamdalNode: true when the item is a reagent of a profession recipe
+    // (SkillLineAbility of a primary/secondary profession, or any
+    // SPELL_ATTR0_IS_TRADESKILL spell). Built once after spells are loaded.
+    bool IsProfessionReagent(uint32 itemId);
+
     // Per-account settings, pushed by the addon
     AbyssalSettings const& GetSettings(uint32 accountId) const;
     void SetSettings(uint32 accountId, AbyssalSettings const& settings);
@@ -147,6 +171,8 @@ private:
     std::unordered_map<uint32, bool> _botAccountCache;
 
     bool _enabled = true;
+    std::once_flag _reagentsOnce;
+    std::unordered_set<uint32> _professionReagents;
     std::unordered_map<uint32, AbyssalSettings> _settings; // accountId -> settings
 };
 
