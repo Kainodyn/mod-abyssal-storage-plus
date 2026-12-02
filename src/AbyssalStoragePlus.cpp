@@ -277,7 +277,7 @@ bool AbyssalStoragePlusMgr::IsAutoVaultEnabled(uint32 accountId, AbyssalAcquireS
         case AbyssalAcquireSource::Craft:
             return settings.autoVaultCraft;
         case AbyssalAcquireSource::Mail:
-            return false; // NamdalNode: mail auto-vault disabled
+            return settings.autoVaultMail;
         case AbyssalAcquireSource::QuestReward:
             return settings.autoVaultQuestReward;
         case AbyssalAcquireSource::Vendor:
@@ -296,9 +296,9 @@ bool AbyssalStoragePlusMgr::IsAutoWithdrawQuestAcceptEnabled(uint32 accountId) c
 
 bool AbyssalStoragePlusMgr::IsBotAccount(Player* player)
 {
-    // NamdalNode: every playerbot session (rndbot, wcbot, altbots), not just
-    // accounts named "rndbot*".
-    return player && player->GetSession() && player->GetSession()->IsBot();
+    // NamdalNode: every playerbot session (rndbot, altbots), not just accounts
+    // named "rndbot*". AzerothCore/Playerbot core: IsHeadless() (CoA: IsBot()).
+    return player && player->GetSession() && player->GetSession()->IsHeadless();
 }
 
 bool AbyssalStoragePlusMgr::IsProfessionReagent(uint32 itemId)
